@@ -1,0 +1,12 @@
+# La transmission ne se commite pas : 15 Mo, et analyse.py la telecharge.
+releves_klaxo3.csv
+*.csv
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Local
+.vscode/
+.ipynb_checkpoints/
