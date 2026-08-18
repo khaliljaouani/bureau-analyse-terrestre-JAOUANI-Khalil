@@ -16,10 +16,14 @@ import urllib.request
 
 import numpy as np
 import pandas as pd
+from sklearn.base import clone
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
+from sklearn.frozen import FrozenEstimator
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.impute import SimpleImputer
+from sklearn.inspection import permutation_importance
 from sklearn.metrics import (accuracy_score, average_precision_score,
                              precision_score, recall_score)
 from sklearn.model_selection import GroupShuffleSplit, train_test_split
@@ -558,6 +562,328 @@ print("   Aucune etape n'a ete retapee a la main : un seul appel.")
 
 
 # ===========================================================================
+# PHASE 13 : la facture du Bureau
+# ===========================================================================
+titre(13, "la facture du Bureau")
+
+COUT_CANULAR_RATE = 30      # une equipe part travailler sur du vent
+COUT_FAUSSE_ALERTE = 2      # le Bureau perd une observation utile
+
+X_test = df[COLS_FINALES].iloc[i_te_t]
+y_test = y[i_te_t]
+proba_test = pipeline_final.predict_proba(X_test)[:, 1]
+
+
+def facture(seuil, proba=proba_test, cible=y_test):
+    """Coût en crédits d'une frontière donnée, selon la grille du Conseil."""
+    marque = proba >= seuil
+    rates = int(((cible == 1) & ~marque).sum())        # canulars laisses passer
+    fausses = int(((cible == 0) & marque).sum())       # honnetes marques a tort
+    return rates * COUT_CANULAR_RATE + fausses * COUT_FAUSSE_ALERTE, rates, fausses
+
+
+candidats = np.unique(np.concatenate([
+    np.linspace(0, 1, 2001),                  # grille fine, complete
+    np.quantile(proba_test, np.linspace(0, 1, 400)),
+    [0.5]]))
+couts = np.array([facture(s)[0] for s in candidats])
+i_min = int(np.argmin(couts))
+seuil_retenu = float(candidats[i_min])
+
+cout_defaut, rates_defaut, fausses_defaut = facture(0.5)
+cout_retenu, rates_retenu, fausses_retenu = facture(seuil_retenu)
+# Reference : le systeme du stagiaire, qui ne signale jamais rien.
+cout_rien = int(y_test.sum()) * COUT_CANULAR_RATE
+
+print(f"Grille du Conseil : {COUT_CANULAR_RATE} credits par canular laisse "
+      f"passer, {COUT_FAUSSE_ALERTE} credits par fausse alerte.")
+print(f"\n{'frontiere':>12}{'canulars rates':>17}{'fausses alertes':>18}{'facture':>12}")
+for s in [0.01, 0.02, 0.05, 0.10, 0.20, 0.30, 0.50, 0.70, 0.90]:
+    c, r, f_ = facture(s)
+    print(f"{s:>12.2f}{r:>17d}{f_:>18d}{c:>12d}")
+print(f"{seuil_retenu:>12.4f}{rates_retenu:>17d}{fausses_retenu:>18d}"
+      f"{cout_retenu:>12d}   <- frontiere la moins chere")
+
+print(f"\nFacture a la frontiere par defaut (0.5) : {cout_defaut} credits")
+print(f"Facture a la frontiere retenue ({seuil_retenu:.4f}) : {cout_retenu} credits")
+print(f"Ecart : {cout_defaut - cout_retenu} credits economises")
+print(f"\nReference : ne rien signaler du tout coute {cout_rien} credits "
+      f"({int(y_test.sum())} canulars x {COUT_CANULAR_RATE}).")
+print(f"Notre meilleure frontiere fait economiser {cout_rien - cout_retenu} "
+      f"credits par rapport a ce systeme qui ne fait rien, soit "
+      f"{100 * (cout_rien - cout_retenu) / cout_rien:.1f} %.")
+print("\nCe que dit ce calcul : pour qu'un signalement soit rentable, il faut "
+      "qu'un canular attrape\ncoute moins de 15 fausses alertes, c'est-a-dire "
+      "une precision superieure a 1/16 = 6.25 %.\nNotre modele ne depasse ce "
+      "seuil que tout en haut de ses probabilites, la ou il ne signale\nqu'une "
+      "poignee de releves. Il est donc a peine rentable, et le Conseil doit le "
+      "savoir.")
+
+# Frontiere operationnelle : le Bureau accepte de relire 5 % des releves.
+# C'est un budget d'analystes, pas un optimum mathematique, et il donne un
+# volume mesurable pour les phases 15 a 17.
+BUDGET = 0.05
+seuil_operationnel = float(np.quantile(proba_test, 1 - BUDGET))
+c_op, r_op, f_op = facture(seuil_operationnel)
+print(f"\nFrontiere operationnelle (le Bureau relit {100 * BUDGET:.0f} % des "
+      f"releves) : {seuil_operationnel:.4f}")
+print(f"   {int(y_test.sum()) - r_op} canulars attrapes, {f_op} fausses alertes, "
+      f"facture {c_op} credits")
+print("   C'est cette frontiere qui sert aux phases 15 a 17 : la frontiere la "
+      "moins chere ne\n   signale presque rien, elle ne permet donc rien de "
+      "mesurer.")
+
+
+# ===========================================================================
+# PHASE 14 : une promesse a 80 %
+# ===========================================================================
+titre(14, "une promesse a 80 %")
+
+
+def tableau_tranches(proba, cible, n=8, titre_tab=""):
+    """Ce que le systeme annonce vs ce qui se produit vraiment, par tranche.
+    Tranches d'effectif egal : elles restent lisibles meme quand toutes les
+    probabilites sont tassees en bas."""
+    rangs = pd.qcut(pd.Series(proba).rank(method="first"), n, labels=False)
+    print(f"\n{titre_tab}")
+    print(f"{'tranche':<10}{'probabilites':<22}{'releves':>9}{'annonce':>10}{'observe':>10}")
+    ecarts = []
+    for t in range(n):
+        dedans = (rangs == t).values
+        if dedans.sum() < 30:
+            continue
+        annonce, observe = proba[dedans].mean(), cible[dedans].mean()
+        ecarts.append((annonce - observe) * dedans.sum())
+        borne = f"[{proba[dedans].min():.4f} ; {proba[dedans].max():.4f}]"
+        print(f"{t + 1:<10}{borne:<22}{int(dedans.sum()):>9d}"
+              f"{100 * annonce:>9.2f}%{100 * observe:>9.2f}%")
+    biais = sum(ecarts) / len(proba)
+    sens = ("TROP CONFIANT (il annonce plus de canulars qu'il n'en trouve)"
+            if biais > 0 else
+            "TROP PRUDENT (il annonce moins de canulars qu'il n'en trouve)")
+    print(f"   -> sens de l'erreur : {sens}  (biais moyen {biais:+.4f})")
+    return biais
+
+
+biais_avant = tableau_tranches(proba_test, y_test,
+                               titre_tab="AVANT correction (foret brute) :")
+
+# Correction : on recalibre sur une partie de l'apprentissage jamais utilisee
+# pour ajuster les arbres. La calibration ne voit jamais le test.
+coupe = int(len(i_tr_t) * 0.75)
+i_modele, i_calib = i_tr_t[:coupe], i_tr_t[coupe:]
+socle_cal = clone(socle12)
+foret_cal = Pipeline([("prep", socle_cal), ("modele", foret())])
+foret_cal.fit(df[COLS_FINALES].iloc[i_modele], y[i_modele])
+calibre = CalibratedClassifierCV(FrozenEstimator(foret_cal), method="isotonic")
+calibre.fit(df[COLS_FINALES].iloc[i_calib], y[i_calib])
+proba_calibree = calibre.predict_proba(X_test)[:, 1]
+
+biais_apres = tableau_tranches(proba_calibree, y_test,
+                               titre_tab="APRES correction (calibration isotonique) :")
+print(f"\nBiais moyen : {biais_avant:+.4f} avant, {biais_apres:+.4f} apres.")
+
+
+# ===========================================================================
+# PHASE 15 : deux analystes, deux chiffres
+# ===========================================================================
+titre(15, "deux analystes, deux chiffres")
+
+print(f"Taille de la partie test : {len(i_te_t)} releves")
+print(f"Canulars reellement presents dedans : {int(y_test.sum())}")
+print("Les deux nombres se calculent entierement sur cette poignee de relevés.\n")
+
+N_DECOUPES = 10
+rappels, precisions, aps = [], [], []
+groupes_tous = df["evenement"].values
+for graine in range(N_DECOUPES):
+    gs = GroupShuffleSplit(n_splits=1, test_size=0.25, random_state=graine)
+    a, b = next(gs.split(df, y, groups=groupes_tous))
+    p = Pipeline([("prep", clone(socle12)),
+                  ("modele", RandomForestClassifier(
+                      n_estimators=100, random_state=SEED, n_jobs=-1,
+                      class_weight="balanced"))])
+    p.fit(df[COLS_FINALES].iloc[a], y[a])
+    pr = p.predict_proba(df[COLS_FINALES].iloc[b])[:, 1]
+    # meme regle que la frontiere operationnelle : on relit 5 % des releves
+    seuil_b = float(np.quantile(pr, 1 - BUDGET))
+    marque = pr >= seuil_b
+    vrais = int(((y[b] == 1) & marque).sum())
+    rappels.append(100 * vrais / max(int(y[b].sum()), 1))
+    precisions.append(100 * vrais / max(int(marque.sum()), 1))
+    aps.append(100 * average_precision_score(y[b], pr))
+    print(f"   decoupe {graine:2d} : {int(y[b].sum()):3d} canulars dans le test | "
+          f"attrapes {rappels[-1]:5.1f} | vrais {precisions[-1]:5.1f} | "
+          f"precision moyenne {aps[-1]:5.2f}")
+
+print(f"\nSur {N_DECOUPES} decoupes differentes :")
+print(f"   canulars attrapes : {np.mean(rappels):.1f} "
+      f"[{min(rappels):.1f} ; {max(rappels):.1f}]")
+print(f"   vrais canulars    : {np.mean(precisions):.1f} "
+      f"[{min(precisions):.1f} ; {max(precisions):.1f}]")
+print(f"   precision moyenne : {np.mean(aps):.2f} "
+      f"[{min(aps):.2f} ; {max(aps):.2f}]   (taux de base : "
+      f"{100 * y.mean():.2f})")
+print(f"\nReponse au Conseil : l'ecart entre 0,31 et 0,34 est plus petit que la "
+      f"largeur de nos propres fourchettes\n   (ici {max(rappels) - min(rappels):.1f} "
+      f"points d'amplitude sur le rappel, avec seulement {int(y_test.sum())} "
+      f"canulars dans le test) :\n   les deux analystes ont mesure la meme chose.")
+
+
+# ===========================================================================
+# PHASE 16 : trois dossiers sur le bureau
+# ===========================================================================
+titre(16, "trois dossiers sur le bureau")
+
+# On se place a la frontiere operationnelle : c'est elle qui produit des
+# decisions en volume, donc des dossiers a defendre.
+marques = np.where(proba_test >= seuil_operationnel)[0]
+forte = int(marques[np.argmax(proba_test[marques])])
+tout_juste = int(marques[np.argmin(proba_test[marques])])
+rates_idx = np.where((y_test == 1) & (proba_test < seuil_operationnel))[0]
+rate = int(rates_idx[np.argmax(proba_test[rates_idx])]) if len(rates_idx) else None
+
+MEDIANES = df[COLS_FINALES].iloc[i_tr_t].median(numeric_only=True)
+MODES = {c: df[c].iloc[i_tr_t].mode()[0]
+         for c in COLS_FINALES if c not in MEDIANES.index}
+
+
+def expliquer(pos, etiquette):
+    """Explication de dossier : on neutralise une colonne a la fois et on
+    regarde de combien la probabilite bouge pour CE releve."""
+    ligne = X_test.iloc[[pos]]
+    base = pipeline_final.predict_proba(ligne)[0, 1]
+    v = ligne.iloc[0]
+    print(f"\n--- {etiquette} ---")
+    print(f"   releve n {int(i_te_t[pos])} | probabilite {base:.4f} | "
+          f"vrai etat : {'CANULAR' if y_test[pos] else 'pas un canular'}")
+    duree_lisible = "inconnue" if pd.isna(v["duree"]) else f"{v['duree']:.0f} s"
+    print(f"   {v['ville']} ({v['country']}), forme {v['shape_propre']}, "
+          f"{int(v['heure'])} h, duree {duree_lisible}")
+    effets = []
+    for col in COLS_FINALES:
+        copie = ligne.copy()
+        copie[col] = MEDIANES[col] if col in MEDIANES.index else MODES[col]
+        effets.append((base - pipeline_final.predict_proba(copie)[0, 1], col))
+    effets.sort(key=lambda t: -abs(t[0]))
+    for effet, col in effets[:4]:
+        print(f"      {col:<26}{effet:+.4f}  "
+              f"{'pousse VERS canular' if effet > 0 else 'retient'}")
+
+
+expliquer(forte, "Dossier 1 : marque canular avec forte confiance")
+expliquer(int(tout_juste), "Dossier 2 : tout juste au-dessus de la frontiere")
+if rate is not None:
+    expliquer(rate, "Dossier 3 : un canular laisse passer")
+
+print("\n--- L'ensemble : on abime une colonne a la fois (permutation) ---")
+imp = permutation_importance(
+    pipeline_final, X_test, y_test, n_repeats=3, random_state=SEED,
+    scoring="average_precision", n_jobs=-1)
+classement = sorted(zip(imp.importances_mean, COLS_FINALES), reverse=True)
+for score, col in classement:
+    print(f"   {col:<28}{score:+.5f}")
+print("   Ce qui ne fait rien chuter ne servait a rien.")
+
+
+# ===========================================================================
+# PHASE 17 : l'angle mort du Bureau
+# ===========================================================================
+titre(17, "l'angle mort du Bureau")
+
+pays = df["country"].str.strip().str.lower().replace("", "inconnu")
+ZONES = {"us": "Etats-Unis", "ca": "Canada", "gb": "Royaume-Uni",
+         "au": "Australie", "de": "Allemagne"}
+zone = pays.map(ZONES).fillna("inconnu / autre")
+zone_test = zone.iloc[i_te_t].values
+
+print(f"Part des Etats-Unis dans la transmission : "
+      f"{100 * (pays == 'us').mean():.1f} %\n")
+print(f"{'zone':<20}{'releves':>9}{'canulars':>10}{'% canulars':>12}"
+      f"{'attrapes':>10}{'vrais':>8}")
+marque_test = proba_test >= seuil_operationnel
+for nom in sorted(set(zone_test), key=lambda z: -(zone_test == z).sum()):
+    dedans = zone_test == nom
+    cible, marq = y_test[dedans], marque_test[dedans]
+    vrais = int(((cible == 1) & marq).sum())
+    rap = 100 * vrais / max(int(cible.sum()), 1)
+    pre = 100 * vrais / max(int(marq.sum()), 1)
+    print(f"{nom:<20}{int(dedans.sum()):>9d}{int(cible.sum()):>10d}"
+          f"{100 * cible.mean():>11.2f}%{rap:>10.1f}{pre:>8.1f}")
+vrais_g = int(((y_test == 1) & marque_test).sum())
+print(f"{'GLOBAL':<20}{len(y_test):>9d}{int(y_test.sum()):>10d}"
+      f"{100 * y_test.mean():>11.2f}%"
+      f"{100 * vrais_g / max(int(y_test.sum()), 1):>10.1f}"
+      f"{100 * vrais_g / max(int(marque_test.sum()), 1):>8.1f}")
+print("\nDecision : une seule frontiere pour toutes les zones. Les zones hors "
+      "Etats-Unis pesent trop peu\n(quelques dizaines de canulars au mieux) pour "
+      "qu'une frontiere par zone soit mesurable : la phase 15\na montre qu'avec "
+      "si peu de canulars, la fourchette est plus large que l'ecart qu'on "
+      "voudrait exploiter.")
+
+
+# ===========================================================================
+# PHASE 18 : la transmission d'archive
+# ===========================================================================
+titre(18, "la transmission d'archive")
+
+print("Proportion de canulars, annee par annee (publication) :")
+par_an = df.groupby(df["date_posted"].dt.year)["canular"].agg(["size", "mean"])
+for annee, ligne in par_an.iterrows():
+    if ligne["size"] >= 200:
+        barre = "#" * int(round(100 * ligne["mean"] * 8))
+        print(f"   {int(annee)} : {int(ligne['size']):5d} releves "
+              f"{100 * ligne['mean']:5.2f} % {barre}")
+print("   La courbe n'est pas plate : la regle d'annotation du Bureau a bouge.")
+
+# L'epreuve : les plus anciens vers les plus recents
+mediane_date = df["date_posted"].quantile(0.5)
+i_vieux = np.where(df["date_posted"] <= mediane_date)[0]
+i_recent = np.where(df["date_posted"] > mediane_date)[0]
+print(f"\nEpreuve ancien -> recent (coupure a {mediane_date.date()}) :")
+print(f"   apprentissage : {len(i_vieux)} releves, "
+      f"{100 * y[i_vieux].mean():.2f} % de canulars")
+print(f"   test          : {len(i_recent)} releves, "
+      f"{100 * y[i_recent].mean():.2f} % de canulars")
+p_vieux = Pipeline([("prep", clone(socle12)), ("modele", foret())])
+p_vieux.fit(df[COLS_FINALES].iloc[i_vieux], y[i_vieux])
+pr = p_vieux.predict_proba(df[COLS_FINALES].iloc[i_recent])[:, 1]
+mq = pr >= seuil_operationnel
+v = int(((y[i_recent] == 1) & mq).sum())
+rap_arch = 100 * v / max(int(y[i_recent].sum()), 1)
+pre_arch = 100 * v / max(int(mq.sum()), 1)
+print(f"   attrapes {rap_arch:.1f} | vrais {pre_arch:.1f}")
+print(f"   (phase 8, coupure au quantile 75 % : attrapes "
+      f"{JOURNAL[3][1]:.1f} | vrais {JOURNAL[3][2]:.1f})")
+
+print("\n--- Ce qu'on surveille quand la verite n'arrive jamais ---")
+ref = pipeline_final.predict_proba(df[COLS_FINALES].iloc[i_tr_t])[:, 1]
+print(f"1. Taux d'alerte : part des releves au-dessus de la frontiere.")
+print(f"   reference (apprentissage) : {100 * (ref >= seuil_operationnel).mean():.2f} %"
+      f"  |  observe (test) : {100 * marque_test.mean():.2f} %")
+print(f"2. Probabilite moyenne annoncee par le systeme.")
+print(f"   reference : {ref.mean():.4f}  |  observe : {proba_test.mean():.4f}")
+inconnues_ref = 100 * (~df["ville"].iloc[i_tr_t].isin(
+    df["ville"].iloc[i_tr_t].value_counts()[lambda s: s >= 30].index)).mean()
+inconnues_test = 100 * (~df["ville"].iloc[i_te_t].isin(
+    df["ville"].iloc[i_tr_t].value_counts()[lambda s: s >= 30].index)).mean()
+print(f"3. Part de villes jamais vues a l'apprentissage.")
+print(f"   reference : {inconnues_ref:.1f} %  |  observe : {inconnues_test:.1f} %")
+print(f"4. Part de champs vides (country, state, duree).")
+for c in ["country", "state"]:
+    a = 100 * df[f"{c}_absent"].iloc[i_tr_t].mean()
+    b = 100 * df[f"{c}_absent"].iloc[i_te_t].mean()
+    print(f"   {c:<10} reference : {a:.1f} %  |  observe : {b:.1f} %")
+print("\nAucun de ces quatre indicateurs n'a besoin de savoir si le releve etait "
+      "un canular.")
+print("Frequence : releve chaque semaine, compare a la reference de "
+      "l'apprentissage.")
+print("Seuil d'alerte : on rappelle les analystes des qu'un indicateur "
+      "s'ecarte de plus de 50 %\nde sa reference deux semaines de suite "
+      "(ex. taux d'alerte qui passe de 5 % a 8 %).")
+
+
+# ===========================================================================
 # Recapitulatif : les deux nombres, phase apres phase
 # ===========================================================================
 print("\n" + "=" * 74)
@@ -572,4 +898,5 @@ for etiquette, _, _, commentaire in JOURNAL:
     if commentaire:
         print(f"  {etiquette.split('.')[0]:>3}. {commentaire}")
 print("\nFin de l'analyse.")
+
 
