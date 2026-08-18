@@ -256,6 +256,201 @@ Deux nombres : **7,5** attrapés, **1,3** vrais.
 
 ---
 
+# Partie 1-3 — Défendre une décision
+
+## Phase 13 — La facture du Bureau
+
+Grille votée par le Conseil : **30 crédits** par canular laissé passer,
+**2 crédits** par relevé honnête marqué à tort.
+
+| Frontière | Canulars ratés | Fausses alertes | Facture |
+|---:|---:|---:|---:|
+| 0,01 | 70 | 9 213 | 20 526 |
+| 0,02 | 98 | 5 608 | 14 156 |
+| 0,05 | 130 | 2 169 | 8 238 |
+| 0,10 | 147 | 853 | 6 116 |
+| 0,20 | 157 | 266 | 5 242 |
+| **0,50** (défaut) | 158 | 27 | **4 794** |
+| **0,8105** (retenue) | 158 | 3 | **4 746** |
+
+| | Crédits |
+|---|---:|
+| Facture à la frontière par défaut (0,5) | 4 794 |
+| Facture à la frontière retenue (0,8105) | **4 746** |
+| **Écart** | **48** |
+| Référence : ne rien signaler du tout (159 × 30) | 4 770 |
+| Gain réel face au système qui ne fait rien | **24 crédits, soit 0,5 %** |
+
+**Le calcul qui explique tout** : pour qu'un signalement soit rentable, un
+canular attrapé doit coûter moins de 15 fausses alertes — c'est-à-dire une
+précision supérieure à **1/16 = 6,25 %**. Le modèle ne dépasse ce seuil que
+tout en haut de ses probabilités, là où il ne signale qu'une poignée de
+relevés. Abaisser la frontière à 0,02 attrape 61 canulars de plus mais génère
+5 608 fausses alertes : la facture triple.
+
+**Frontière opérationnelle** : le Bureau accepte de relire 5 % des relevés,
+soit une frontière à **0,0850** → 17 canulars attrapés, 1 117 fausses alertes,
+6 494 crédits. Ce n'est pas l'optimum économique mais un budget d'analystes ;
+c'est elle qui sert aux phases 15 à 17, la frontière la moins chère ne
+signalant presque rien.
+
+> ✍️ **À écrire** : ta décision, en crédits. Le point à défendre : l'optimum
+> économique est presque le système du stagiaire (phase 6), et cette fois tu
+> peux le prouver avec des crédits au lieu de l'affirmer.
+
+## Phase 14 — Une promesse à 80 %
+
+**Avant correction** (forêt brute, 8 tranches d'effectif égal) :
+
+| Tranche | Relevés | Annoncé | Observé |
+|---|---:|---:|---:|
+| 4 | 2 701 | 0,47 % | 0,70 % |
+| 5 | 2 700 | 0,73 % | 0,56 % |
+| 6 | 2 701 | 1,39 % | 0,81 % |
+| 7 | 2 701 | 2,73 % | 0,93 % |
+| 8 | 2 701 | **10,39 %** | **1,26 %** |
+
+**Sens de l'erreur : le système est TROP CONFIANT.** Sur les relevés où il
+annonce 10,39 % de chances de canular, il n'y en a réellement que 1,26 % —
+huit fois moins. Biais moyen : **+0,0123**.
+
+**Après correction** (calibration isotonique apprise sur une part de
+l'apprentissage jamais utilisée pour ajuster les arbres) : biais moyen
+**+0,0005**, et la tranche haute annonce 1,24 % pour 1,22 % observé.
+
+> ✍️ **À écrire** : la réponse à la conseillère. Elle demandait si « environ
+> 80 % » veut dire 80 % — la réponse est non, et voilà de combien.
+
+## Phase 15 — Deux analystes, deux chiffres
+
+| | |
+|---|---|
+| Taille de la partie test | 21 607 relevés |
+| **Canulars réellement présents dedans** | **159** |
+| Nombre de découpes utilisées | **10** |
+
+| Mesure | Moyenne | Fourchette |
+|---|---:|---|
+| Canulars attrapés sur 100 | 10,5 | **[7,1 ; 14,6]** |
+| Vrais canulars sur 100 signalés | 1,7 | [1,1 ; 2,3] |
+| Précision moyenne | 1,32 | [0,98 ; 1,45] — taux de base 0,88 |
+
+**Réponse au Conseil sur les deux analystes** : l'écart entre 0,31 et 0,34
+(3 points) est plus petit que l'amplitude de nos propres fourchettes
+(**7,5 points** sur le rappel). Les deux analystes ont mesuré la même chose ;
+la question « lequel déployer » n'a pas de réponse chiffrable.
+
+> ✍️ **À écrire** : pourquoi 159 canulars suffisent à expliquer une fourchette
+> aussi large.
+
+## Phase 16 — Trois dossiers sur le bureau
+
+| Dossier | Relevé | Probabilité | Vrai état |
+|---|---|---:|---|
+| 1. forte confiance | n° 28558 — Phoenix (us), forme `unknown`, 23 h, durée inconnue | 1,0000 | **pas un canular** |
+| 2. tout juste au-dessus | n° 1071 — White Lake (us), `unknown`, 22 h, 900 s | 0,0850 | pas un canular |
+| 3. canular laissé passer | n° 5049 — Vacaville (us), `triangle`, 22 h, 120 s | 0,0800 | **CANULAR** |
+
+Explication de dossier (on neutralise une colonne à la fois et on regarde de
+combien la probabilité bouge **pour ce relevé**) :
+
+- **Dossier 1** : `heure` (+1,0000), `shape_propre` (+0,9750), `ville` (+0,7450) — tout pousse dans le même sens, et pourtant le modèle se trompe.
+- **Dossier 2** : `duree` **retient** (−0,4300) pendant que forme et heure poussent : le relevé bascule de justesse.
+- **Dossier 3** : le canular raté est à 0,0800 pour une frontière à 0,0850 — il manque **0,005**.
+
+**L'ensemble** (permutation, chute de la précision moyenne) :
+
+| Colonne | Effet |
+|---|---:|
+| `duration_hours_min_absent` | **+0,00233** |
+| `country` | +0,00190 |
+| `latitude` | +0,00170 |
+| `state_absent` | +0,00167 |
+| `country_absent` | +0,00120 |
+| `duree` | +0,00084 |
+| `shape_propre` | +0,00062 |
+| `longitude` | +0,00055 |
+| `duree_aberrante` | −0,00001 |
+| `ville` | −0,00090 |
+| `heure` | −0,00108 |
+
+> ✍️ **À écrire — la colonne dont la place surprend.** Piste : la colonne la
+> plus utile du modèle n'est pas une observation, c'est **l'absence** d'une
+> observation (`duration_hours_min_absent`). Ce que le témoin n'a pas écrit
+> compte plus que ce qu'il a écrit. À l'inverse `ville` et `heure`, sur
+> lesquelles on a passé toute la phase 12, ont un effet négatif — elles
+> n'apportent rien.
+
+## Phase 17 — L'angle mort du Bureau
+
+Part des États-Unis dans la transmission : **79,1 %**.
+
+| Zone | Relevés | Canulars | % canulars | Attrapés | Vrais |
+|---|---:|---:|---:|---:|---:|
+| États-Unis | 18 165 | 116 | 0,64 % | 8,6 | 1,1 |
+| inconnu / autre | 2 444 | 23 | 0,94 % | 17,4 | 2,0 |
+| Canada | 677 | 8 | 1,18 % | 12,5 | 5,0 |
+| Royaume-Uni | 215 | 8 | **3,72 %** | 25,0 | 8,7 |
+| Australie | 83 | 2 | 2,41 % | 0,0 | 0,0 |
+| Allemagne | 23 | 2 | **8,70 %** | 0,0 | 0,0 |
+| **GLOBAL** | 21 607 | 159 | 0,74 % | 10,7 | 1,5 |
+
+La proportion de canulars n'est pas la même partout : de 0,64 % aux États-Unis
+à 3,72 % au Royaume-Uni. Le chiffre global est écrasé par la zone américaine,
+qui pèse 84 % du jeu de test.
+
+**Décision : une seule frontière pour toutes les zones.** Les zones hors
+États-Unis pèsent au mieux quelques dizaines de canulars — l'Allemagne en a
+**2**. La phase 15 a montré qu'avec 159 canulars la fourchette fait déjà
+7,5 points ; avec 2 canulars, aucun réglage par zone n'est mesurable.
+
+> ✍️ **À écrire** : ta décision en trois lignes, et pourquoi ne pas régler par
+> zone n'est pas de la paresse.
+
+## Phase 18 — La transmission d'archive
+
+Proportion de canulars par année de publication :
+
+| Année | 1998 | 2001 | 2004 | 2005 | 2006 | 2007 | **2008** | 2010 | 2012 | 2014 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| % canulars | 0,00 | 0,03 | 0,03 | 0,43 | 1,04 | 1,91 | **2,77** | 1,54 | 0,48 | 1,68 |
+
+**La courbe n'est pas plate.** Trois époques : un Bureau qui n'annote jamais
+(1998-2004), un Bureau qui annote massivement (2005-2011), puis un
+relâchement (2012-2013). Rien dans le fichier ne signale ces trois régimes.
+
+**L'épreuve ancien → récent** (coupure à 2007-10-08, à la médiane) :
+
+| | Relevés | % canulars | Attrapés | Vrais |
+|---|---:|---:|---:|---:|
+| Apprentissage (ancien) | 44 627 | 0,37 % | — | — |
+| Test (récent) | 44 248 | 1,40 % | **2,9** | **2,1** |
+| Rappel phase 8 (quantile 75 %) | 21 607 | 0,74 % | 3,8 | 3,1 |
+
+Le modèle apprend sur une époque où le Bureau annotait quatre fois moins, puis
+on le juge sur une époque où il annotait beaucoup : les deux nombres baissent.
+
+**Ce qu'on surveille quand la vérité n'arrive jamais** — quatre indicateurs,
+aucun n'a besoin de connaître l'étiquette :
+
+| Indicateur | Référence (apprentissage) | Observé (test) |
+|---|---:|---:|
+| 1. Taux d'alerte (part au-dessus de la frontière) | 3,77 % | 5,25 % |
+| 2. Probabilité moyenne annoncée | 0,0225 | 0,0196 |
+| 3. Part de villes jamais vues à l'apprentissage | 70,2 % | 71,4 % |
+| 4. Part de `country` vide | 15,0 % | 11,3 % |
+
+**Fréquence** : relevé chaque semaine, comparé à la référence de
+l'apprentissage.
+**Seuil de rappel des analystes** : dès qu'un indicateur s'écarte de plus de
+50 % de sa référence deux semaines de suite (par exemple un taux d'alerte qui
+passe de 3,8 % à 5,7 %).
+
+> ✍️ **À écrire** : pourquoi surveiller le taux d'alerte plutôt que le rappel,
+> et ce que tu ferais si l'indicateur 3 (villes inconnues) montait d'un coup.
+
+---
+
 ## Les deux nombres, phase après phase
 
 | Étape | Attrapés sur 100 | Vrais sur 100 signalés | Ce qui a changé |
